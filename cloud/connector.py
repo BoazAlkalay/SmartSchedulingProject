@@ -2,9 +2,10 @@
 The widget's way in: a small server on port 9000 that Claude connects to. It
 is the only part of SmartScheduler with a public address.
 
-It can do four things: read what the widget shows, finish a task, finish a
-habit, and undo. It never opens a task file. It asks the app (port 8000, which
-only listens inside this machine) through four fixed addresses.
+It can read what the widget shows, finish a task or a habit, run the timer
+(start, break, more time, stop for today) and undo. It never opens a task file.
+It asks the app (port 8000, which only listens inside this machine) through
+eight fixed addresses.
 
 Who gets in:
   1. Only Claude's own servers may reach anything but the sign-in pages.
@@ -109,6 +110,7 @@ ID = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 async def ask_app(method: str, path: str, **params) -> dict:
+    params = {name: value for name, value in params.items() if value is not None}
     try:
         # Claude gives a widget 15 seconds, so answer before that
         async with httpx2.AsyncClient(base_url=APP_URL, timeout=13) as client:
@@ -142,7 +144,7 @@ CHANGES = {
 
 @mcp.tool(annotations={"title": "Read today", **READS})
 async def get_today() -> dict:
-    """What is on now, what is next, today's tasks, tasks for any time, and habits."""
+    """What is on now, the break if there is one, what is next, today's tasks, tasks for any time, and habits."""
     return await ask_app("GET", "/widget")
 
 
@@ -161,9 +163,46 @@ async def finish_habit(
     return await ask_app("POST", f"/habits/{habit_id}/done", date_str=date)
 
 
-@mcp.tool(annotations={"title": "Undo the last Done", **CHANGES})
+@mcp.tool(annotations={"title": "Start a task", **CHANGES})
+async def start_task(
+    task_id: Annotated[str, ID],
+    minutes: Annotated[
+        int | None, Field(ge=1, le=720, description="Leave out to use the time left or the estimate")
+    ] = None,
+) -> dict:
+    """Start the timer on exactly this task. A running task is paused first, with its place saved. Safe to repeat. Returns an undo_id."""
+    return await ask_app("POST", f"/tasks/{task_id}/start", minutes=minutes)
+
+
+@mcp.tool(annotations={"title": "Take a break", **CHANGES})
+async def take_break(
+    task_id: Annotated[str, ID],
+    minutes_left: Annotated[
+        int | None, Field(ge=1, le=720, description="Time left on the task. Leave out to work it out from the clock")
+    ] = None,
+) -> dict:
+    """Pause the running task and start a 15-minute break. During the break, repeat it with minutes_left to correct the time left. Returns an undo_id."""
+    return await ask_app("POST", f"/tasks/{task_id}/break", left=minutes_left)
+
+
+@mcp.tool(annotations={"title": "Add time", **CHANGES, "idempotentHint": False})
+async def add_time(
+    task_id: Annotated[str, ID],
+    minutes: Annotated[int, Field(ge=1, le=240)],
+) -> dict:
+    """Add minutes to the running task, or to the break from it. Each call adds more. Returns an undo_id."""
+    return await ask_app("POST", f"/tasks/{task_id}/more", minutes=minutes)
+
+
+@mcp.tool(annotations={"title": "Stop for today", **CHANGES})
+async def stop_task(task_id: Annotated[str, ID]) -> dict:
+    """Stop the running or paused task for today, with its place saved. Safe to repeat. Returns an undo_id."""
+    return await ask_app("POST", f"/tasks/{task_id}/stop")
+
+
+@mcp.tool(annotations={"title": "Undo the last change", **CHANGES})
 async def undo(undo_id: Annotated[str, ID]) -> dict:
-    """Put back the last thing marked done, up to an hour later."""
+    """Reverse the last Done, Start, break, added time or stop, up to an hour later."""
     return await ask_app("POST", f"/undo-done/{undo_id}")
 
 
