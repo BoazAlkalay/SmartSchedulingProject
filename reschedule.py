@@ -441,13 +441,19 @@ def stopping_now(
         update_task_file(filepath, updates)
     else:
         print(f"Could not find task matching: {task_title}")
-        print("Logging checkin anyway.")
+        print("Logging checkin anyway, so the note isn't lost.")
 
     create_checkin(
         doing=f"stopping on: {task_title}",
         energy=energy,
         notes=f"progress: {progress}, remaining: {remaining}. {continuation_note}",
     )
+
+    if not filepath:
+        raise TaskNotFound(
+            f"No open task matches '{task_title}', so its progress wasn't saved. "
+            "Your note is in check-ins."
+        )
 
     message = f"Progress saved on '{task_title}'. {remaining} remaining. Continuation note logged."
     print(message)
@@ -863,6 +869,17 @@ def finish_task_file(
                 if minutes > 0:
                     actual_duration = minutes_to_duration_str(minutes)
 
+        # A task that was started has a real time to log, over all its
+        # sessions. Not handed to the calendar step below, which would stretch
+        # the last session's event to the total.
+        logged_duration = actual_duration
+        if not logged_duration:
+            from quick_start import time_worked
+            from split_task import minutes_to_duration_str
+
+            worked = time_worked(post.metadata)
+            logged_duration = minutes_to_duration_str(worked) if worked else ""
+
         # Adjust calendar event to reflect actual completion (preserves a
         # historical record), rather than deleting it outright — same
         # approach as Stopping Now. Doesn't block completion if this fails
@@ -902,7 +919,7 @@ def finish_task_file(
         post.metadata["progress"] = "100%"
         post.metadata["remaining"] = "0"
         post.metadata["completed"] = datetime.now().strftime("%Y-%m-%d")
-        post.metadata["duration_actual"] = actual_duration
+        post.metadata["duration_actual"] = logged_duration
 
         # Move file to done/ folder FIRST so recurrence spawn has no collision
         from config import DONE
@@ -965,7 +982,7 @@ def finish_task_file(
     touched["checkin"] = create_checkin(
         doing=f"completed: {task_title}",
         energy=energy,
-        notes=f"actual duration: {actual_duration}. {notes}",
+        notes=f"actual duration: {logged_duration}. {notes}",
     )
 
 
@@ -1118,6 +1135,9 @@ def _spawn_next_recurrence(post: object, original_filepath) -> Path | None:
     new_metadata["continuation_note"] = None
     new_metadata["times_deferred"] = 0
     new_metadata["duration_actual"] = None
+    # The timer's own fields (quick_start.py) belong to the finished one
+    for field in ("started_at", "minutes_worked", "stopped_on"):
+        new_metadata.pop(field, None)
     new_metadata["created"] = datetime.now().strftime("%Y-%m-%d")
     # A fresh occurrence starts unmuted even if the finished one was muted
     new_metadata["muted"] = False

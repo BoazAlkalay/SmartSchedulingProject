@@ -110,7 +110,7 @@ export default function ContextMenu({
 
   async function handleStoppingNow() {
     setSubmitting(true);
-    await fetch(`${API}/stopping-now`, {
+    const res = await fetch(`${API}/stopping-now`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -120,6 +120,10 @@ export default function ContextMenu({
         continuation_note: continuationNote,
       }),
     });
+    if (!res.ok) {
+      const problem = await res.json().catch(() => ({}));
+      alert(problem.detail || "Couldn't save your progress.");
+    }
     onClose();
     onRefresh();
   }

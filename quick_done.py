@@ -4,6 +4,7 @@ Done and Undo by ID, for the iPhone widget.
 Unlike complete_task(), nothing here guesses: an ID that doesn't exist is an
 error. Everything a Done changes is written down first, so undo() can put it
 back. Only the last action can be undone, for an hour. No LLM calls.
+undo() also reverses Start, Break, Stop and More time (quick_start.py).
 """
 
 import copy
@@ -235,7 +236,7 @@ def finish_habit(habit_id: str, date_str: str = None) -> dict:
 
 
 def undo(undo_id: str) -> dict:
-    """Reverse the last Done. undo_id must be the one that Done returned."""
+    """Reverse the last action. undo_id must be the one that it returned."""
     with finish_lock:
         record = _read_record()
         if not record or record["undo_id"] != undo_id:
@@ -250,6 +251,10 @@ def undo(undo_id: str) -> dict:
             from habit_manager import set_habit
 
             set_habit(record["habit_id"], False, record["date"])
+        elif record["kind"] == "timer":
+            from quick_start import put_back
+
+            notes = put_back(record)
         else:
             try:
                 notes = _put_back(record, record)

@@ -6,7 +6,7 @@ import uvicorn
 
 from what_now import what_now
 from task_entry import add_task
-from reschedule import panic_button, stopping_now, retry_later
+from reschedule import TaskNotFound, panic_button, stopping_now, retry_later
 from checkin import create_checkin
 
 app = FastAPI(title="Smart Scheduler")
@@ -790,9 +790,43 @@ def widget_endpoint():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/tasks/{task_id}/start")
+def start_task_endpoint(task_id: str, minutes: Optional[int] = None):
+    """Start this task now, pausing whatever is running. Returns an undo_id."""
+    from quick_start import start_task
+
+    return _quick(start_task, task_id, minutes)
+
+
+@app.post("/tasks/{task_id}/break")
+def take_break_endpoint(
+    task_id: str, left: Optional[int] = None, minutes: Optional[int] = None
+):
+    """Pause this task and take a break. Again with `left`: correct the time left."""
+    from quick_start import take_break
+
+    return _quick(take_break, task_id, left, minutes)
+
+
+@app.post("/tasks/{task_id}/stop")
+def stop_task_endpoint(task_id: str):
+    """Stop for today, with the place saved. Returns an undo_id."""
+    from quick_start import stop_task
+
+    return _quick(stop_task, task_id)
+
+
+@app.post("/tasks/{task_id}/more")
+def add_time_endpoint(task_id: str, minutes: int):
+    """More minutes for the running task, or for its break."""
+    from quick_start import add_time
+
+    return _quick(add_time, task_id, minutes)
+
+
 @app.post("/undo-done/{undo_id}")
 def undo_done_endpoint(undo_id: str):
-    """Reverse the last Done, for up to an hour."""
+    """Reverse the last Done, Start, Break, Stop or More, for up to an hour."""
     from quick_done import undo
 
     return _quick(undo, undo_id)
@@ -810,6 +844,8 @@ def stopping_now_endpoint(request: StoppingNowRequest):
             energy=request.energy,
         )
         return {"status": "saved", "message": message}
+    except TaskNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

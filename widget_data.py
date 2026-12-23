@@ -27,6 +27,12 @@ def _text(value, most: int = 160) -> str:
     return text if len(text) <= most else text[: most - 1] + "…"
 
 
+def _tags(value) -> list:
+    """Tags as a list of words, however they were written in the note."""
+    tags = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    return [_text(tag, 40) for tag in tags if _text(tag, 40)][:10]
+
+
 def _open_tasks() -> list:
     tasks = []
     for path in list(TASKS.rglob("*.md")) + list(INBOX.rglob("*.md")):
@@ -42,7 +48,7 @@ def _open_tasks() -> list:
 
 
 def widget_data() -> dict:
-    from split_task import parse_duration_to_minutes
+    from quick_start import current_break, minutes_left, started_at
     from task_entry import compute_scheduled_end, compute_scheduled_start
 
     now = datetime.now()
@@ -64,7 +70,7 @@ def widget_data() -> dict:
         end_text = compute_scheduled_end(meta)
         end = datetime.fromisoformat(end_text) if end_text else None
         try:
-            minutes = parse_duration_to_minutes(str(meta.get("duration_estimated") or ""))
+            minutes = minutes_left(meta)  # what is left, once it has been started
         except Exception:
             minutes = 0
         due = _day(meta.get("deadline"))
@@ -75,9 +81,14 @@ def widget_data() -> dict:
             "end": end_text,
             "minutes": minutes or None,
             "due": due if due >= today else None,
+            "energy": _text(meta.get("energy_required"), 20) or None,
+            "folder": _text(meta.get("folder"), 60) or None,
+            "tags": _tags(meta.get("tags")),
         }
-        if start and end and start <= now < end:
-            running.append({**item, "note": _text(meta.get("continuation_note"), 120) or None})
+        started = bool(started_at(meta, now))  # stays on Now when its time is up
+        if started or (start and end and start <= now < end):
+            note = _text(meta.get("continuation_note"), 120) or None
+            running.append({**item, "note": note, "started": started})
         elif start and start > now:
             if item["start"][:10] == today:
                 timed.append(item)
@@ -86,13 +97,21 @@ def widget_data() -> dict:
                 continue
             item["start"] = item["end"] = None  # its time is over: any time now
             first = _day(meta.get("planned_date")) or _day(meta.get("planned_window_start"))
-            if meta["status"] == "in-progress" or first == today or (start and start.strftime("%Y-%m-%d") == today):
+            stopped = _day(meta.get("stopped_on")) == today  # not suggested again today
+            if stopped:
+                item["stopped"] = True
+            if not stopped and (
+                meta["status"] == "in-progress"
+                or today in (first, due)
+                or (start and start.strftime("%Y-%m-%d") == today)
+            ):
                 planned.append(item)
-            elif first <= today:  # "" (no date) sorts before every date
+            elif stopped or first <= today:  # "" (no date) sorts before every date
                 rank = PRIORITY.get(str(meta.get("priority") or "medium").lower(), 1)
                 anytime.append((item["due"] or "9999", rank, item["title"].lower(), item))
 
-    running.sort(key=lambda t: t["start"], reverse=True)  # the latest start wins
+    # One that was really started comes before one that is only booked
+    running.sort(key=lambda t: (t["started"], t["start"]), reverse=True)
     timed.sort(key=lambda t: t["start"])
     planned.sort(key=lambda t: t["title"].lower())
     anytime.sort(key=lambda t: t[:3])
@@ -103,6 +122,7 @@ def widget_data() -> dict:
         "next": timed[0] if timed else None,
         "today": (running + timed + planned)[:MOST],
         "anytime": [t[3] for t in anytime][:MOST],
+        "break": current_break(tasks, now),
         **_habits(today),
     }
 
