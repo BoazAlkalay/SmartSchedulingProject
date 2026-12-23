@@ -779,6 +779,17 @@ def finish_habit_endpoint(habit_id: str, date_str: Optional[str] = None):
     return _quick(finish_habit, habit_id, date_str)
 
 
+@app.get("/widget")
+def widget_endpoint():
+    """What the iPhone widget shows: now, next, today, any time, habits."""
+    try:
+        from widget_data import widget_data
+
+        return widget_data()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/undo-done/{undo_id}")
 def undo_done_endpoint(undo_id: str):
     """Reverse the last Done, for up to an hour."""

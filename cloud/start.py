@@ -7,17 +7,21 @@ What runs on the cloud server. Fly starts this one script, and it starts:
   Obsidian     keeps the vault in step with Obsidian Sync, once it has been
                set up with cloud/obsidian.py
   backup       every night at 3:30 Eastern, once set up with cloud/backup.py
+  port 9000    the widget's connector (connector.py), once its three
+               CONNECTOR_ secrets are set. The only public part.
 
-Both ports listen on 127.0.0.1 only, so nothing outside this machine can reach
+Ports 8000 and 5174 listen on 127.0.0.1 only, so nothing outside this machine can reach
 them directly. Tailscale runs in "userspace" mode: it accepts connections from
 your own devices and passes them on to 127.0.0.1.
 
 If one of the first three stops, this script stops too and Fly restarts the
-machine. If only Obsidian stops, the app carries on and Obsidian is retried.
+machine. If only Obsidian or the connector stops, the app carries on and that
+part is retried.
 """
 
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -34,6 +38,8 @@ VAULT = Path(os.environ["SMARTSCHEDULER_VAULT"])
 GOOGLE = DATA / "google"  # credentials.json and token_*.json
 TAILSCALE = DATA / "tailscale"
 SOCKET = "/tmp/tailscaled.sock"
+CONNECTOR = DATA / "connector"  # who has signed in, encrypted
+CONNECTOR_SECRETS = ("CONNECTOR_EMAIL", "CONNECTOR_GOOGLE_ID", "CONNECTOR_GOOGLE_SECRET")
 
 
 def prepare_folders() -> None:
@@ -100,16 +106,52 @@ def connect_tailscale() -> None:
     print("Tailscale connected")
 
 
+def start_connector() -> subprocess.Popen:
+    """
+    The connector faces the internet, so it gets as little as possible: its
+    own user, no keys but its own, and no way into the other folders.
+    """
+    user = pwd.getpwnam("connector")
+    for folder in DATA.iterdir():
+        if folder.is_dir() and not folder.is_symlink() and folder != CONNECTOR:
+            folder.chmod(0o700)
+    CONNECTOR.mkdir(mode=0o700, exist_ok=True)
+    os.chown(CONNECTOR, user.pw_uid, user.pw_gid)
+    env = {k: os.environ[k] for k in (*CONNECTOR_SECRETS, "FLY_APP_NAME")}
+    env.update(
+        PATH="/usr/bin:/bin",
+        HOME=str(CONNECTOR),
+        FASTMCP_HOME=str(CONNECTOR),
+        PYTHONUNBUFFERED="1",
+    )
+    process = subprocess.Popen(
+        [
+            "/opt/connector/bin/python", "-m", "uvicorn", "connector:app",
+            f"--app-dir={APP / 'cloud'}", "--host=0.0.0.0", "--port=9000",
+            "--no-access-log", "--no-server-header", "--limit-concurrency=40",
+        ],
+        cwd=CONNECTOR, env=env,
+        user=user.pw_uid, group=user.pw_gid, extra_groups=[], umask=0o077,
+    )
+    # If memory ever runs out, Linux should stop this and not the app
+    try:
+        Path(f"/proc/{process.pid}/oom_score_adj").write_text("800")
+    except OSError:
+        pass
+    return process
+
+
 def main() -> None:
     prepare_folders()
 
     processes = {}
-    processes_extra = []  # Obsidian, which may come and go
-    # The apps have no use for the Tailscale key
-    app_env = {k: v for k, v in os.environ.items() if k != "TAILSCALE_AUTHKEY"}
+    extras = {}  # Obsidian and the connector, which may come and go
+    # The apps have no use for these keys
+    hidden = {"TAILSCALE_AUTHKEY", *CONNECTOR_SECRETS}
+    app_env = {k: v for k, v in os.environ.items() if k not in hidden}
 
     def stop(*_):
-        everything = [*processes.values(), *processes_extra]
+        everything = [*processes.values(), *extras.values()]
         for p in everything:
             p.terminate()
         for p in everything:
@@ -152,12 +194,33 @@ def main() -> None:
         obsidian_process = None
         obsidian_retry_at = 0.0
         backup_process = None
+        connector_wanted = all(os.environ.get(k, "").strip() for k in CONNECTOR_SECRETS)
+        connector_retry_at = 0.0
+        if not connector_wanted:
+            print("Connector is off (its three CONNECTOR_ secrets aren't all set)")
 
         while True:
+            connector = extras.get("connector")
+            if connector and connector.poll() is not None:
+                print(f"Connector stopped (code {connector.returncode}), retrying in 60s")
+                extras.pop("connector")
+                connector_retry_at = time.monotonic() + 60
+            if (
+                connector_wanted
+                and "connector" not in extras
+                and time.monotonic() >= connector_retry_at
+            ):
+                try:
+                    extras["connector"] = start_connector()
+                    print("Connector started")
+                except Exception as e:  # never a reason to stop the app
+                    print(f"Connector could not start, retrying in 60s: {e}")
+                    connector_retry_at = time.monotonic() + 60
+
             # Not a reason to restart the app: just try again in a minute
             if obsidian_process and obsidian_process.poll() is not None:
                 print(f"Obsidian sync stopped (code {obsidian_process.returncode}), retrying in 60s")
-                processes_extra.clear()
+                extras.pop("obsidian")
                 obsidian_process = None
                 obsidian_retry_at = time.monotonic() + 60
             if (
@@ -166,7 +229,7 @@ def main() -> None:
                 and time.monotonic() >= obsidian_retry_at
             ):
                 obsidian_process = obsidian.start(app_env)
-                processes_extra.append(obsidian_process)
+                extras["obsidian"] = obsidian_process
                 print("Obsidian sync started")
 
             if (backup_process is None or backup_process.poll() is not None) and backup.due():

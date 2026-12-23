@@ -25,6 +25,12 @@ COPY --from=obsidian /opt/obsidian /opt/obsidian
 # Stop the build here if the tool can't run, not later on the server
 RUN node /opt/obsidian/node_modules/obsidian-headless/cli.js --version
 
+# The widget's connector: its own user and its own packages (see connector.py)
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin connector
+COPY cloud/connector-requirements.txt /opt/connector-requirements.txt
+RUN python -m venv /opt/connector \
+    && /opt/connector/bin/pip install --no-cache-dir -r /opt/connector-requirements.txt
+
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

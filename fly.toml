@@ -1,10 +1,14 @@
 # SmartScheduler on Fly.io.
 #
-# There is no [http_service] or [[services]] section, on purpose: the app has
-# no login, so it must not have a public address. Tailscale is the only way in.
+# The app has no login, so it must never have a public address: it listens
+# inside the machine only (8000 and 5174), and Tailscale is the way in.
+# Only the widget's connector (9000), which has a login, is public.
 
 app = "smartscheduler-boaz"
 primary_region = "iad"
+
+# Spare room on disk for when memory runs short (free)
+swap_size_mb = 512
 
 [env]
   SMARTSCHEDULER_VAULT = "/data/vault"
@@ -24,3 +28,11 @@ primary_region = "iad"
 
 [[restart]]
   policy = "always"
+
+# Never point this at 8000 or 5174
+[http_service]
+  internal_port = 9000
+  force_https = true
+  auto_stop_machines = "off"  # Obsidian sync and the app must keep running
+  auto_start_machines = true
+  min_machines_running = 1
