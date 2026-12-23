@@ -1101,7 +1101,13 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
 
         # --- Fetch scheduled tasks ---
         for filepath in list(TASKS.rglob("*.md")) + list(INBOX.rglob("*.md")):
-            post = frontmatter.load(filepath)
+            try:
+                post = frontmatter.load(filepath)
+            except Exception as load_err:
+                # A file caught mid-write (or malformed) shouldn't take the
+                # whole calendar down -- skip it for this request.
+                print(f"whats-coming: skipping unreadable {filepath}: {load_err}")
+                continue
             title = post.metadata.get("title", "")
             status = post.metadata.get("status", "")
             scheduled_time = post.metadata.get("scheduled_time")
@@ -1191,7 +1197,11 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
             d += timedelta(days=1)
 
         for filepath in list(TASKS.rglob("*.md")) + list(INBOX.rglob("*.md")):
-            post = frontmatter.load(filepath)
+            try:
+                post = frontmatter.load(filepath)
+            except Exception as load_err:
+                print(f"whats-coming: skipping unreadable {filepath}: {load_err}")
+                continue
             p_title = post.metadata.get("title", "")
             p_status = post.metadata.get("status", "")
             p_date = post.metadata.get("planned_date")
@@ -1302,7 +1312,10 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        import traceback
+
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
 
 
 # checkin and system observations/complaints

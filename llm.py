@@ -24,17 +24,29 @@ def ask_ollama(prompt: str, system_prompt: str = "") -> str:
     return response["message"]["content"]
 
 
+def response_text(message) -> str:
+    """
+    Return the text of an Anthropic reply, picking blocks by type rather than
+    position. Raises if there is no text (e.g. a refusal) instead of guessing.
+    """
+    text = "".join(b.text for b in message.content if b.type == "text")
+    if not text:
+        raise RuntimeError(f"No text in model reply (stop_reason={message.stop_reason})")
+    return text
+
+
 def ask_anthropic(prompt: str, system_prompt: str = "") -> str:
     """
     Send a message to Anthropic API as fallback.
     """
     message = anthropic_client.messages.create(
         model=RUNTIME_MODEL,
-        max_tokens=4096,
+        max_tokens=6000,
+        thinking={"type": "disabled"},
         system=system_prompt,
         messages=[{"role": "user", "content": prompt}],
     )
-    return message.content[0].text
+    return response_text(message)
 
 
 def ask(user_message: str, include_system: bool = True, use_local: bool = False) -> str:

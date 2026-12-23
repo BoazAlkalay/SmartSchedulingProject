@@ -1,6 +1,7 @@
 from datetime import datetime
 from anthropic import Anthropic
-from config import VAULT_PATH
+from config import VAULT_PATH, RUNTIME_MODEL
+from llm import response_text
 import re
 import json
 
@@ -88,12 +89,13 @@ Return ONLY a JSON array like this, no other text:
 ]"""
 
     response = client.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=1024,
+        model=RUNTIME_MODEL,
+        max_tokens=1500,
+        thinking={"type": "disabled"},
         messages=[{"role": "user", "content": prompt}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = response_text(response).strip()
 
     # Strip markdown code blocks if present
     raw = re.sub(r"^```json\s*", "", raw)

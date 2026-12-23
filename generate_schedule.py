@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from anthropic import Anthropic
-from config import TASKS, INBOX, VAULT_PATH
+from config import TASKS, INBOX, VAULT_PATH, RUNTIME_MODEL
+from llm import response_text
 import frontmatter
 import re
 import json
@@ -40,6 +41,15 @@ def get_tasks_for_scheduling(scope_days: int, target_date: str = None) -> list:
             window_end = str(post.metadata.get("planned_window_end", "") or "")
             window_start = window_start if window_start != "None" else None
             window_end = window_end if window_end != "None" else None
+
+            # A planned day or window that has already passed no longer
+            # constrains anything: treat the task as free to place. The file
+            # is not changed. Day rolls over at 3am, like the rest of the app.
+            current_day = (datetime.now() - timedelta(hours=3)).strftime("%Y-%m-%d")
+            if planned_date and planned_date != "None" and planned_date < current_day:
+                planned_date = ""
+            if window_end and window_end < current_day:
+                window_start = window_end = None
 
             # Filter by relevance to scope
             if planned_date and planned_date != "None":
@@ -331,12 +341,13 @@ Return a JSON array like this:
 Return ONLY the JSON array, no other text."""
 
     response = client.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=8192,
+        model=RUNTIME_MODEL,
+        max_tokens=11000,
+        thinking={"type": "disabled"},
         messages=[{"role": "user", "content": prompt}],
     )
 
-    raw = response.content[0].text.strip()
+    raw = response_text(response).strip()
 
     # Strip markdown code blocks if present
     raw = re.sub(r"^```json\s*", "", raw)
@@ -394,8 +405,7 @@ Return ONLY the JSON array, no other text."""
                 + int(p["start_time"].split(":")[1])
                 + p["duration_minutes"]
             )
-            end_hour = end_minutes // 60
-            if start_hour >= 8 and end_hour <= 22:
+            if start_hour >= 8 and end_minutes <= 22 * 60:
                 valid_placements.append(p)
             else:
                 print(

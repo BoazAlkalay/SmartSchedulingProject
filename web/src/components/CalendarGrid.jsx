@@ -343,8 +343,28 @@ async function fetchEvents(dateRange) {
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     url = `${API}/whats-coming?start=${toDateStr(start)}&end=${toDateStr(end)}`;
   }
-  const res = await fetch(url);
-  const data = await res.json();
+  // A failed fetch (e.g. a transient server 500) must never blank the
+  // calendar: previously a 500 body ({detail: ...}) had no `items`, so
+  // eventsCache was overwritten with [] and every event vanished until
+  // the next successful refresh. Retry once, then keep what we had.
+  let data = null;
+  for (let attempt = 0; attempt < 2 && !data; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        data = await res.json();
+      }
+    } catch (err) {
+      // network error -- fall through to retry
+    }
+    if (!data && attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+  if (!data) {
+    console.warn("whats-coming failed twice; keeping previous events");
+    return eventsCache;
+  }
   const items = data.items || [];
 
   const taskTitles = new Set(
