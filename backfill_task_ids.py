@@ -9,7 +9,11 @@ def backfill_task_ids():
     skipped = 0
 
     for filepath in all_files:
-        post = frontmatter.load(filepath)
+        try:
+            post = frontmatter.load(filepath)
+        except Exception as e:  # one broken note shouldn't stop the rest
+            print(f"Could not read {filepath.name}: {e}")
+            continue
 
         if not post.metadata.get("title"):
             continue  # skip folder notes / non-task files

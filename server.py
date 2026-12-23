@@ -30,6 +30,16 @@ app.add_middleware(
 from bracket_manager import create_default_brackets
 
 create_default_brackets()
+
+# The widget finishes tasks by ID, so give one to any task without it (for
+# example, a note made by hand in Obsidian)
+from backfill_task_ids import backfill_task_ids
+
+try:
+    backfill_task_ids()
+except Exception as e:
+    print(f"Could not add missing task IDs: {e}")
+
 # --- Request Models ---
 
 
@@ -718,9 +728,9 @@ def queue_next():
 @app.post("/complete-task")
 def complete_task_endpoint(request: CompleteTaskRequest):
     """Mark a task as complete."""
-    try:
-        from reschedule import complete_task
+    from reschedule import TaskNotFound, complete_task
 
+    try:
         message = complete_task(
             task_title=request.task_title,
             actual_duration=request.actual_duration,
@@ -729,8 +739,52 @@ def complete_task_endpoint(request: CompleteTaskRequest):
             notes=request.notes,
         )
         return {"status": "done", "message": message}
+    except TaskNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# --- Done and Undo by ID (quick_done.py), for the iPhone widget ---
+
+
+def _quick(action, *args):
+    from quick_done import CannotUndo, TaskNotFound
+
+    try:
+        return action(*args)
+    except TaskNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except CannotUndo as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/tasks/{task_id}/done")
+def finish_task_endpoint(task_id: str):
+    """Finish exactly this task. Safe to repeat. Returns an undo_id."""
+    from quick_done import finish_task
+
+    return _quick(finish_task, task_id)
+
+
+@app.post("/habits/{habit_id}/done")
+def finish_habit_endpoint(habit_id: str, date_str: Optional[str] = None):
+    """Set a habit to done. Safe to repeat. Returns an undo_id."""
+    from quick_done import finish_habit
+
+    return _quick(finish_habit, habit_id, date_str)
+
+
+@app.post("/undo-done/{undo_id}")
+def undo_done_endpoint(undo_id: str):
+    """Reverse the last Done, for up to an hour."""
+    from quick_done import undo
+
+    return _quick(undo, undo_id)
 
 
 @app.post("/stopping-now")

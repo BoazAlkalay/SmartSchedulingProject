@@ -1,4 +1,5 @@
 import React from "react";
+import { completeTaskRequest } from "../completeTask";
 
 const API = `http://${window.location.hostname}:8000`;
 
@@ -49,11 +50,8 @@ export default function BasketPanel({ bracket, onClose, onRefresh }) {
   async function handleCompleteTask(task) {
     setTasks((prev) => prev.filter((t) => t.id !== task.id));
     try {
-      await fetch(`${API}/complete-task`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task_title: task.title }),
-      });
+      const done = await completeTaskRequest({ task_title: task.title });
+      if (!done) fetchPool(); // put it back in the list
       if (onRefresh) onRefresh();
     } catch (err) {
       fetchPool();

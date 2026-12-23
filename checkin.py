@@ -20,6 +20,13 @@ def create_checkin(
     filename = f"{timestamp}.md"
     filepath = CHECKINS / filename
 
+    # Two in the same minute used to overwrite each other
+    counter = 2
+    while filepath.exists():
+        filename = f"{timestamp}_{counter}.md"
+        filepath = CHECKINS / filename
+        counter += 1
+
     content = f"""---
 doing: {doing}
 energy: {energy}

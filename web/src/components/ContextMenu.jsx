@@ -1,5 +1,6 @@
 import React from "react";
 import { isLateCompletion } from "../lateCompletion";
+import { completeTaskRequest } from "../completeTask";
 
 const API = `http://${window.location.hostname}:8000`;
 
@@ -69,22 +70,14 @@ export default function ContextMenu({
       return;
     }
     setSubmitting(true);
-    await fetch(`${API}/complete-task`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task_title: title }),
-    });
+    await completeTaskRequest({ task_title: title });
     onClose();
     onRefresh();
   }
 
   async function handleCompletePlus() {
     setSubmitting(true);
-    await fetch(`${API}/complete-task`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task_title: title, notes: completionNote }),
-    });
+    await completeTaskRequest({ task_title: title, notes: completionNote });
     onClose();
     onRefresh();
     if (addFollowUp) {
@@ -110,11 +103,7 @@ export default function ContextMenu({
       body.actual_duration = `${totalMinutes}min`;
     }
 
-    await fetch(`${API}/complete-task`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    await completeTaskRequest(body);
     onClose();
     onRefresh();
   }
@@ -356,11 +345,7 @@ export default function ContextMenu({
                   className="btn-ghost"
                   onClick={async () => {
                     setSubmitting(true);
-                    await fetch(`${API}/complete-task`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ task_title: title }),
-                    });
+                    await completeTaskRequest({ task_title: title });
                     onClose();
                     onRefresh();
                   }}

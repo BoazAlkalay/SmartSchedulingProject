@@ -2,6 +2,7 @@ import LateCompletionPrompt from "./LateCompletionPrompt";
 import { isLateCompletion } from "../lateCompletion";
 import React, { useEffect, useRef } from "react";
 import { Draggable } from "@fullcalendar/interaction";
+import { completeTaskRequest } from "../completeTask";
 
 const API = `http://${window.location.hostname}:8000`;
 
@@ -540,11 +541,7 @@ export default function TaskPool({ onRefresh, viewedDate, onCompleteAddNext }) {
   // real duration instead of a blank one.
   async function completeTask(task, addNext, extra = {}) {
     setTaskMenu(null);
-    await fetch(`${API}/complete-task`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task_title: task.title, ...extra }),
-    });
+    await completeTaskRequest({ task_title: task.title, ...extra });
     refreshAll();
     if (addNext) onCompleteAddNext(`Follow-up to "${task.title}": `);
   }

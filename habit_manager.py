@@ -1,4 +1,5 @@
 import json
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -6,6 +7,10 @@ from config import VAULT_PATH, HABIT_PERIODS
 
 HABITS_DIR = VAULT_PATH / "habits"
 HABIT_LOG_FILE = VAULT_PATH / "system/habit_log.json"
+
+
+# One change to the habit log at a time
+_log_lock = threading.RLock()
 
 
 def create_habit(title: str, period: str) -> dict:
@@ -80,22 +85,31 @@ def get_today_status(date_str: str = None) -> dict:
     return log.get(date_str, {})
 
 
+def set_habit(habit_id: str, done: bool, date_str: str = None) -> bool:
+    """
+    Set a habit to done or not done for a date (defaults to today), so a
+    second tap changes nothing. Returns what it was before.
+    """
+    date_str = date_str or datetime.now().strftime("%Y-%m-%d")
+    with _log_lock:
+        log = load_habit_log()
+        day = log.setdefault(date_str, {})
+        before = bool(day.get(habit_id, False))
+        if before != done:
+            day[habit_id] = done
+            save_habit_log(log)
+    return before
+
+
 def toggle_habit(habit_id: str, date_str: str = None) -> bool:
     """
     Flip a habit's completion status for a given date (defaults to today).
     Returns the new status (True = now complete).
     """
-    date_str = date_str or datetime.now().strftime("%Y-%m-%d")
-    log = load_habit_log()
-
-    if date_str not in log:
-        log[date_str] = {}
-
-    current = log[date_str].get(habit_id, False)
-    log[date_str][habit_id] = not current
-    save_habit_log(log)
-
-    return log[date_str][habit_id]
+    with _log_lock:
+        before = get_today_status(date_str).get(habit_id, False)
+        set_habit(habit_id, not before, date_str)
+    return not before
 
 
 def get_current_period() -> str | None:

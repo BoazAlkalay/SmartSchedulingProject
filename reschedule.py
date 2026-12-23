@@ -1,3 +1,4 @@
+import threading
 import frontmatter
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -5,6 +6,14 @@ from vault_reader import read_tasks
 from llm import ask
 from config import INBOX, TASKS, SCHEDULED, CHECKINS
 from checkin import create_checkin
+
+# Held while a task is being finished or put back, so a double tap (or the app
+# and the widget at once) can't finish the same task twice.
+finish_lock = threading.RLock()
+
+
+class TaskNotFound(LookupError):
+    """There is no open task by that name or ID."""
 
 
 def update_task_file(filepath: Path, updates: dict) -> None:
@@ -40,9 +49,23 @@ def find_task_file(task_title: str) -> Path | None:
     for filepath in all_files:
         post = frontmatter.load(filepath)
         title = post.metadata.get("title", "")
+        if not title:
+            continue  # an empty title is "in" every other title
         if task_title.lower() in title.lower() or title.lower() in task_title.lower():
             return filepath
 
+    return None
+
+
+def find_task_by_exact_title(task_title: str) -> Path | None:
+    """Find a task file by its exact title, ignoring capitals and outer spaces."""
+    wanted = task_title.strip().lower()
+    if not wanted:
+        return None
+    for filepath in list(TASKS.rglob("*.md")) + list(INBOX.rglob("*.md")):
+        title = str(frontmatter.load(filepath).metadata.get("title") or "")
+        if title.strip().lower() == wanted:
+            return filepath
     return None
 
 
@@ -775,10 +798,50 @@ def complete_task(
     Takes priority over actual_duration for calendar adjustment when both
     are somehow present. actual_duration continues to also feed the
     existing duration_actual metadata / checkin note regardless.
-    """
-    filepath = find_task_file(task_title)
 
-    if filepath:
+    The title has to match exactly (capitals and spaces at the ends aside).
+    A near match could finish the wrong task, so it raises TaskNotFound.
+    """
+    filepath = find_task_by_exact_title(task_title)
+    if filepath is None:
+        raise TaskNotFound(
+            f"No open task is called '{task_title}', so nothing was marked done."
+        )
+    finish_task_file(
+        filepath,
+        task_title,
+        actual_duration=actual_duration,
+        energy=energy,
+        notes=notes,
+        actual_completion_time=actual_completion_time,
+    )
+    message = f"'{task_title}' marked as done. Well done."
+    print(message)
+    return message
+
+
+def finish_task_file(
+    filepath: Path,
+    task_title: str,
+    actual_duration: str = "",
+    energy: str = "unknown",
+    notes: str = "",
+    actual_completion_time: str = None,
+    keep_done_copy: bool = False,
+    adjust_calendar: bool = True,
+    touched: dict = None,
+) -> None:
+    """
+    Finish the task in this file. See complete_task() for the first options.
+
+    keep_done_copy: keep a one-off task's done/ copy without asking the LLM.
+    adjust_calendar: False leaves the calendar event as it is.
+    touched: a dict to fill with what this made, so it can be undone.
+    """
+    touched = {} if touched is None else touched
+    with finish_lock:
+        if not filepath.exists():
+            raise TaskNotFound(f"'{task_title}' was already finished or moved.")
         post = frontmatter.load(filepath)
 
         # "Finished at 3:40pm" is just as good a record of how long it took
@@ -806,7 +869,7 @@ def complete_task(
         # — just logged, so a calendar hiccup never prevents the task
         # itself from being marked done.
         event_id = post.metadata.get("calendar_event_id")
-        if event_id:
+        if event_id and adjust_calendar:
             from calendar_writer import truncate_calendar_event
 
             actual_end_dt = None
@@ -856,6 +919,7 @@ def complete_task(
         # Write updated frontmatter to done/ location
         with open(done_path, "w", encoding="utf-8") as f:
             f.write(frontmatter.dumps(post))
+        touched["done_copy"] = done_path
 
         # Delete original file
         filepath.unlink()
@@ -864,9 +928,9 @@ def complete_task(
         # THEN spawn recurrence — original file is gone, no collision
         recurrence = post.metadata.get("recurrence")
         if recurrence:
-            _spawn_next_recurrence(post, filepath)
+            touched["next_repeat"] = _spawn_next_recurrence(post, filepath)
 
-            # Recurring tasks skip the LLM keep/delete judgment entirely and are
+        # Recurring tasks skip the LLM keep/delete judgment entirely and are
         # deleted from done/ by default — the meaningful historical data
         # (actual vs estimated duration, energy, tags, completion date) is
         # already captured structurally in completed_log.json via
@@ -889,24 +953,20 @@ def complete_task(
             )
             kept = False
         else:
-            kept = _llm_keep_or_delete(post, done_path)
+            kept = True if keep_done_copy else None
 
-        # Preserve minimal pattern data regardless of keep/delete outcome
-        log_completed_task(post, kept)
+    # The LLM can take seconds, so it's asked after letting go of the lock
+    if kept is None:
+        kept = _llm_keep_or_delete(post, done_path)
 
-    else:
-        print(f"Could not find task matching: {task_title}")
+    # Preserve minimal pattern data regardless of keep/delete outcome
+    touched["log_entry"] = log_completed_task(post, kept)
 
-    # Log checkin regardless
-    create_checkin(
+    touched["checkin"] = create_checkin(
         doing=f"completed: {task_title}",
         energy=energy,
         notes=f"actual duration: {actual_duration}. {notes}",
     )
-
-    message = f"'{task_title}' marked as done. Well done."
-    print(message)
-    return message
 
 
 def _llm_keep_or_delete(post: object, done_path) -> bool:
@@ -960,9 +1020,9 @@ _WEEKDAY_NAMES = [
 ]
 
 
-def _spawn_next_recurrence(post: object, original_filepath) -> None:
+def _spawn_next_recurrence(post: object, original_filepath) -> Path | None:
     """
-    Create the next instance of a recurring task.
+    Create the next instance of a recurring task. Returns its file.
     Handles: every X days, every X weeks, every X months,
              twice a day, every X hours, biweekly, fortnight,
              on mondays and wednesdays (specific day patterns)
@@ -1097,6 +1157,7 @@ def _spawn_next_recurrence(post: object, original_filepath) -> None:
     print(
         f"Spawned next recurrence: {new_filepath.name} (due {next_due_str}, interval: {interval_str}, {'deadline-driven' if has_hard_deadline else 'flexible/low priority'})"
     )
+    return new_filepath
 
 
 def unschedule_task(task_title: str) -> str:
@@ -1131,12 +1192,13 @@ def unschedule_task(task_title: str) -> str:
     return message
 
 
-def log_completed_task(post, kept: bool) -> None:
+def log_completed_task(post, kept: bool) -> dict:
     """
     Append a lightweight record of a completed task to the
     Completed Task Preservation Log — feeds future pattern analysis
     (actual vs estimated duration, task type patterns) without
     needing to keep full markdown files around forever.
+    Returns the entry it added.
     """
     from config import VAULT_PATH
     import json
@@ -1156,19 +1218,39 @@ def log_completed_task(post, kept: bool) -> None:
         "kept": kept,
     }
 
-    if log_path.exists():
-        with open(log_path, "r", encoding="utf-8") as f:
-            try:
-                log = json.load(f)
-            except json.JSONDecodeError:
-                log = []
-    else:
-        log = []
+    with finish_lock:
+        if log_path.exists():
+            with open(log_path, "r", encoding="utf-8") as f:
+                try:
+                    log = json.load(f)
+                except json.JSONDecodeError:
+                    log = []
+        else:
+            log = []
 
-    log.append(entry)
+        log.append(entry)
 
-    with open(log_path, "w", encoding="utf-8") as f:
-        json.dump(log, f, indent=2)
+        with open(log_path, "w", encoding="utf-8") as f:
+            json.dump(log, f, indent=2)
+    return entry
+
+
+def remove_log_entry(entry: dict) -> None:
+    """Take the latest copy of this entry back out of the completed log."""
+    from config import VAULT_PATH
+    import json
+
+    log_path = VAULT_PATH / "system" / "completed_log.json"
+    with finish_lock:
+        try:
+            log = json.loads(log_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for i in range(len(log) - 1, -1, -1):
+            if log[i] == entry:
+                del log[i]
+                log_path.write_text(json.dumps(log, indent=2), encoding="utf-8")
+                return
 
 
 if __name__ == "__main__":
