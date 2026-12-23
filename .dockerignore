@@ -1,0 +1,11 @@
+# Leave everything out, then let in only what the server needs. This way a
+# key, a Google sign-in or start_server.bat can never be copied by accident.
+*
+!*.py
+!requirements.txt
+!cloud
+!web
+web/node_modules
+web/dist
+**/__pycache__
+**/.env*

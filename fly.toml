@@ -1,0 +1,26 @@
+# SmartScheduler on Fly.io.
+#
+# There is no [http_service] or [[services]] section, on purpose: the app has
+# no login, so it must not have a public address. Tailscale is the only way in.
+
+app = "smartscheduler-boaz"
+primary_region = "iad"
+
+[env]
+  SMARTSCHEDULER_VAULT = "/data/vault"
+  SCHOOL_CALENDAR = "off"
+  TAILSCALE_NAME = "scheduler-cloud"
+
+# Task files, Google sign-in and Tailscale's identity live here and survive
+# restarts and updates. Everything else is rebuilt on each deploy.
+[[mounts]]
+  source = "data"
+  destination = "/data"
+  initial_size = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[[restart]]
+  policy = "always"

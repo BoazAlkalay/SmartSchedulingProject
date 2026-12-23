@@ -78,7 +78,10 @@ def get_calendar_service(token_file: Path, allow_browser: bool = True) -> object
 
 def get_personal_service():
     """ get calendar service for personal google account """
-    return get_calendar_service(PERSONAL_TOKEN)
+    # Fly sets FLY_APP_NAME. Nobody can use a browser there, so a missing
+    # sign-in has to be an error, not a wait that never ends.
+    on_cloud = "FLY_APP_NAME" in os.environ
+    return get_calendar_service(PERSONAL_TOKEN, allow_browser=not on_cloud)
 
 def get_school_service(allow_browser: bool = False):
     """ get calendar service for school google account """
