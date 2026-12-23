@@ -1638,3 +1638,15 @@
   font-family: var(--font-sans);
   font-size: 14px;
 }
+
+/* Calm note above the calendar when some events couldn't be loaded */
+.calendar-notice {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+}

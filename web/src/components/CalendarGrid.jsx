@@ -13,6 +13,8 @@ import interactionPlugin from "@fullcalendar/interaction";
 const API = `http://${window.location.hostname}:8000`;
 
 let eventsCache = [];
+// Shown above the calendar when some or all events could not be loaded
+let calendarNotice = "";
 let bracketsCache = [];
 let ghostCache = [];
 let bracketProposalCache = [];
@@ -363,8 +365,11 @@ async function fetchEvents(dateRange) {
   }
   if (!data) {
     console.warn("whats-coming failed twice; keeping previous events");
+    calendarNotice =
+      "Couldn't load your calendar. Events may be missing or out of date.";
     return eventsCache;
   }
+  calendarNotice = (data.warnings || []).join(" ");
   const items = data.items || [];
 
   const taskTitles = new Set(
@@ -490,6 +495,7 @@ const CalendarGrid = forwardRef(function CalendarGrid(
   const calendarRef = useRef(null);
   const [currentDateLabel, setCurrentDateLabel] = useState("");
   const [showColorKey, setShowColorKey] = useState(false);
+  const [notice, setNotice] = useState("");
   const ghostBlocksRef = useRef([]);
   const bracketProposalsRef = useRef([]);
 
@@ -713,6 +719,11 @@ const CalendarGrid = forwardRef(function CalendarGrid(
         "--people-gutter": `${(shown.length + extraLanes) * PERSON_LANE_WIDTH}px`,
       }}
     >
+      {notice && (
+        <div className="calendar-notice" role="status">
+          {notice}
+        </div>
+      )}
       {/* ── Date label + color key ── */}
       <div className="calendar-header-row">
         {currentDateLabel && (
@@ -1065,6 +1076,7 @@ const CalendarGrid = forwardRef(function CalendarGrid(
           );
           // A string, so React skips the re-render when nothing changed.
           setPeopleKey(peopleDataKey(rawBracketsCache));
+          setNotice(calendarNotice); // also a string, same reason
           successCallback([...fresh, ...brackets]);
         }}
         eventClick={(info) => {

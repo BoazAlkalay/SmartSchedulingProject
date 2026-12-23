@@ -1042,10 +1042,12 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
         elif scope in ("full_today", "full_two_days"):
             calendar_time_min = window_start.astimezone(timezone.utc)
 
+        calendar_warnings = []
         raw_events = get_all_events(
             days_ahead=days_ahead,
             time_min=calendar_time_min,
             time_max=calendar_time_max,
+            warnings=calendar_warnings,
         )
 
         # A completed task's calendar remnant (truncated on completion) is
@@ -1302,8 +1304,13 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
 
             summary = "\n".join(lines).strip()
 
+        # The What's Coming Shortcut only shows the summary, so say it there too
+        if calendar_warnings:
+            summary = "\n".join(f"⚠️ {w}" for w in calendar_warnings) + "\n\n" + summary
+
         return {
             "scope": scope,
+            "warnings": calendar_warnings,
             "generated_at": now.strftime("%Y-%m-%d %H:%M"),
             "count": len(items) + len(planned_items),
             "summary": summary,

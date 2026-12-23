@@ -21,7 +21,17 @@ CREDENTIALS_FILE = Path("credentials.json")
 _auth_lock = threading.Lock()
 
 
-def get_calendar_service(token_file: Path) -> object:
+def school_calendar_enabled() -> bool:
+    """
+    The school calendar is on unless SCHOOL_CALENDAR is set to off (or
+    false/no/0). Read on each call, but the environment is fixed when the
+    server starts, so changing it needs a restart.
+    """
+    value = os.environ.get("SCHOOL_CALENDAR", "on").strip().lower()
+    return value not in ("off", "false", "no", "0")
+
+
+def get_calendar_service(token_file: Path, allow_browser: bool = True) -> object:
     """
     Authenticate and return a Google Calendar service object.
     Handles token refresh automatically.
@@ -29,6 +39,10 @@ def get_calendar_service(token_file: Path) -> object:
     Credential load/refresh/save is serialized with a lock, and the token
     file is written atomically. Each call still builds its own service
     object, so none is shared between threads.
+
+    allow_browser: if False, raise instead of opening a browser sign-in when
+    there is no usable token. The sign-in waits for someone at this computer
+    while holding the lock, which would freeze every other calendar request.
     """
     with _auth_lock:
         creds = None
@@ -43,6 +57,11 @@ def get_calendar_service(token_file: Path) -> object:
         if not creds or not creds.valid:
             if creds and creds.expired and creds.refresh_token:
                 creds.refresh(Request())
+            elif not allow_browser:
+                raise RuntimeError(
+                    f"No usable sign-in in {token_file} "
+                    "(run: python calendar_auth.py)"
+                )
             else:
                 flow = InstalledAppFlow.from_client_secrets_file(
                     str(CREDENTIALS_FILE), SCOPES
@@ -61,17 +80,20 @@ def get_personal_service():
     """ get calendar service for personal google account """
     return get_calendar_service(PERSONAL_TOKEN)
 
-def get_school_service():
+def get_school_service(allow_browser: bool = False):
     """ get calendar service for school google account """
-    return get_calendar_service(SCHOOL_TOKEN)
+    return get_calendar_service(SCHOOL_TOKEN, allow_browser)
 
 if __name__ == "__main__":
     print("Authenticating personal Google account...")
     personal = get_personal_service()
     print("Personal account connected.")
     
-    print("\nAuthenticating school Google account...")
-    school = get_school_service()
-    print("School account connected.")
-    
-    print("\nBoth accounts authenticated successfully.")
+    if school_calendar_enabled():
+        print("\nAuthenticating school Google account...")
+        school = get_school_service(allow_browser=True)
+        print("School account connected.")
+    else:
+        print("\nSchool calendar is off (SCHOOL_CALENDAR), skipping it.")
+
+    print("\nDone.")

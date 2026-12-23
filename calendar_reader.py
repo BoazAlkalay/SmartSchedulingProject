@@ -1,5 +1,9 @@
 from datetime import datetime, timedelta, timezone
-from calendar_auth import get_personal_service, get_school_service
+from calendar_auth import (
+    get_personal_service,
+    get_school_service,
+    school_calendar_enabled,
+)
 import re
 
 
@@ -71,22 +75,42 @@ def get_events(
 
 
 def get_all_events(
-    days_ahead: int = 7, time_min: datetime = None, time_max: datetime = None
+    days_ahead: int = 7,
+    time_min: datetime = None,
+    time_max: datetime = None,
+    warnings: list = None,
 ) -> list:
     """
     Fetch events from both personal and school calendars.
     Marks which calendar each event came from.
+
+    The school calendar is optional: if it's switched off it is skipped, and
+    if it fails the personal events are still returned. The personal calendar
+    is not optional -- it's the one tasks are booked on, so a failure there
+    still raises rather than letting the scheduler book over real events.
+
+    warnings: optional list; a plain-language message is appended to it if
+    the school calendar was on but couldn't be loaded.
     """
     personal = get_personal_service()
-    school = get_school_service()
 
     personal_events = get_events(personal, days_ahead, time_min, time_max)
     for e in personal_events:
         e["calendar"] = "personal"
 
-    school_events = get_events(school, days_ahead, time_min, time_max)
-    for e in school_events:
-        e["calendar"] = "school"
+    school_events = []
+    if school_calendar_enabled():
+        try:
+            school = get_school_service()
+            school_events = get_events(school, days_ahead, time_min, time_max)
+            for e in school_events:
+                e["calendar"] = "school"
+        except Exception as err:
+            print(f"School calendar skipped: {type(err).__name__}: {err}")
+            if warnings is not None:
+                warnings.append(
+                    "School calendar couldn't load, so school events are missing."
+                )
 
     # Combine and sort by start time
     all_events = personal_events + school_events
