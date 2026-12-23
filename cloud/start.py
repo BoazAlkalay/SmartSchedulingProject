@@ -6,6 +6,7 @@ What runs on the cloud server. Fly starts this one script, and it starts:
   port 5174    the finished web app (serve_web.py)
   Obsidian     keeps the vault in step with Obsidian Sync, once it has been
                set up with cloud/obsidian.py
+  backup       every night at 3:30 Eastern, once set up with cloud/backup.py
 
 Both ports listen on 127.0.0.1 only, so nothing outside this machine can reach
 them directly. Tailscale runs in "userspace" mode: it accepts connections from
@@ -24,6 +25,7 @@ import sys
 import time
 from pathlib import Path
 
+import backup
 import obsidian
 
 APP = Path(__file__).resolve().parent.parent
@@ -149,6 +151,7 @@ def main() -> None:
 
         obsidian_process = None
         obsidian_retry_at = 0.0
+        backup_process = None
 
         while True:
             # Not a reason to restart the app: just try again in a minute
@@ -165,6 +168,11 @@ def main() -> None:
                 obsidian_process = obsidian.start(app_env)
                 processes_extra.append(obsidian_process)
                 print("Obsidian sync started")
+
+            if (backup_process is None or backup_process.poll() is not None) and backup.due():
+                backup_process = subprocess.Popen(
+                    [sys.executable, str(APP / "cloud" / "backup.py"), "now"], env=app_env
+                )
 
             for name, p in processes.items():
                 if p.poll() is not None:

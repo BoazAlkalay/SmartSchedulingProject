@@ -17,7 +17,7 @@ RUN npm init -y > /dev/null && npm install --omit=dev obsidian-headless@0.0.14
 FROM python:3.13-slim
 # tzdata: config.py refuses to start without the Eastern time zone
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=docker.io/tailscale/tailscale:stable /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
 COPY --from=obsidian /usr/local/bin/node /usr/local/bin/node

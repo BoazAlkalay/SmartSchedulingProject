@@ -1307,6 +1307,12 @@ def whats_coming(scope: str = "today_remaining", start: str = None, end: str = N
 
             summary = "\n".join(lines).strip()
 
+        # Say so if the cloud's nightly backup has quietly stopped working
+        from cloud.backup import warning as backup_warning
+
+        if backup_warning():
+            calendar_warnings.append(backup_warning())
+
         # The What's Coming Shortcut only shows the summary, so say it there too
         if calendar_warnings:
             summary = "\n".join(f"⚠️ {w}" for w in calendar_warnings) + "\n\n" + summary

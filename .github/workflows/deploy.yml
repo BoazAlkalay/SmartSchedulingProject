@@ -1,0 +1,40 @@
+# Puts every push to main live on Fly.io.
+# Needs one repository secret: FLY_API_TOKEN (from: fly tokens create deploy)
+name: Deploy to Fly
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["*.md", "startup.txt"]
+  workflow_dispatch: # adds a "Run workflow" button on GitHub
+
+# One at a time, and never cut one off halfway
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # This repo is public, so stop loudly if a private file was committed
+      - name: No keys or sign-in files
+        run: |
+          if git ls-files | grep -E '(^|/)(token_.*|credentials\.json.*|start_server\.bat|\.env.*|.*\.tgz)$'; then
+            echo "::error::A private file is in this public repo. Remove it and replace that key."
+            exit 1
+          fi
+
+      - name: Python files are readable
+        run: python3 -m compileall -q *.py cloud
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only --ha=false --no-public-ips
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
