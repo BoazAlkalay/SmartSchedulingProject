@@ -19,6 +19,9 @@ app.add_middleware(
         "http://100.103.66.60:5174",
         "http://192.168.1.157:5174",
     ],
+    # Any Tailscale address (100.64.0.0 to 100.127.255.255), so the app still
+    # works when it runs on a different machine in the tailnet.
+    allow_origin_regex=r"http://100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}:5174",
     allow_methods=["*"],
     allow_headers=["*"],
 )

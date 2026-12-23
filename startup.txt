@@ -11,6 +11,11 @@ npm run dev
 # not working?
 npx vite --force
 
+# just using it, not editing it? build once, then serve (venv active, from the main folder)
+npm run build
+cd ..
+python serve_web.py
+
 ## push changes
 git add .
 git commit -m "describe what you changed"
