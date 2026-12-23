@@ -4,12 +4,15 @@ What runs on the cloud server. Fly starts this one script, and it starts:
   tailscaled   the private network connection
   port 8000    the API (server.py)
   port 5174    the finished web app (serve_web.py)
+  Obsidian     keeps the vault in step with Obsidian Sync, once it has been
+               set up with cloud/obsidian.py
 
 Both ports listen on 127.0.0.1 only, so nothing outside this machine can reach
 them directly. Tailscale runs in "userspace" mode: it accepts connections from
 your own devices and passes them on to 127.0.0.1.
 
-If any of the three stops, this script stops too and Fly restarts the machine.
+If one of the first three stops, this script stops too and Fly restarts the
+machine. If only Obsidian stops, the app carries on and Obsidian is retried.
 """
 
 import json
@@ -20,6 +23,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+import obsidian
 
 APP = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -36,6 +41,10 @@ def prepare_folders() -> None:
     TAILSCALE.mkdir(mode=0o700, exist_ok=True)
     # First start only: made-up tasks. Never touches a vault that exists.
     if not VAULT.exists():
+        # An empty or sample vault here could make Obsidian sync delete the
+        # real notes everywhere, so never invent one after the move.
+        if obsidian.MOVED.exists():
+            sys.exit(f"The real vault should be in {VAULT} but is missing. Not starting.")
         print("No vault yet, starting with the sample one")
         shutil.copytree(APP / "cloud" / "sample-vault", VAULT)
         for name in ("tasks", "inbox", "done", "checkins", "habits", "system"):
@@ -93,13 +102,15 @@ def main() -> None:
     prepare_folders()
 
     processes = {}
+    processes_extra = []  # Obsidian, which may come and go
     # The apps have no use for the Tailscale key
     app_env = {k: v for k, v in os.environ.items() if k != "TAILSCALE_AUTHKEY"}
 
     def stop(*_):
-        for p in processes.values():
+        everything = [*processes.values(), *processes_extra]
+        for p in everything:
             p.terminate()
-        for p in processes.values():
+        for p in everything:
             try:
                 p.wait(timeout=8)
             except subprocess.TimeoutExpired:
@@ -136,7 +147,25 @@ def main() -> None:
         serve("api", "server:app", 8000)
         serve("web", "serve_web:app", 5174)
 
+        obsidian_process = None
+        obsidian_retry_at = 0.0
+
         while True:
+            # Not a reason to restart the app: just try again in a minute
+            if obsidian_process and obsidian_process.poll() is not None:
+                print(f"Obsidian sync stopped (code {obsidian_process.returncode}), retrying in 60s")
+                processes_extra.clear()
+                obsidian_process = None
+                obsidian_retry_at = time.monotonic() + 60
+            if (
+                obsidian_process is None
+                and obsidian.is_on()
+                and time.monotonic() >= obsidian_retry_at
+            ):
+                obsidian_process = obsidian.start(app_env)
+                processes_extra.append(obsidian_process)
+                print("Obsidian sync started")
+
             for name, p in processes.items():
                 if p.poll() is not None:
                     print(f"{name} stopped (code {p.returncode}), restarting the machine")

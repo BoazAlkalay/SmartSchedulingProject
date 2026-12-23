@@ -97,6 +97,11 @@ def unpack(replace: bool) -> None:
             f"Real tasks were already moved here ({MARKER.read_text().strip()}). "
             "Nothing changed. Add --replace to swap them anyway."
         )
+    if ON_CLOUD and (DATA / "obsidian" / "on").exists():
+        sys.exit(
+            "Obsidian sync is on, and swapping the vault under it could delete "
+            "notes. Run cloud/obsidian.py off and restart the machine first."
+        )
     if not ON_CLOUD and server_is_running():
         sys.exit("The server is still running. Stop python server.py, then try again.")
 
